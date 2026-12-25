@@ -1,0 +1,40 @@
+name: Rinnova token
+on:
+  schedule:
+    - cron: "17 10 1,16 * *"   # due volte al mese
+      timezone: "Europe/Rome"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: instagram
+  cancel-in-progress: false
+jobs:
+  rinnova:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rinnova e salva il token
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$IG_TOKEN" ]; then echo "IG_TOKEN non ancora impostato."; exit 0; fi
+          if [ -z "$GH_TOKEN" ]; then echo "::error::Manca GH_PAT: il token scade dopo 60 giorni."; exit 1; fi
+          NUOVO=$(python3 rinnova.py)
+          echo "::add-mask::$NUOVO"
+          printf '%s' "$NUOVO" | gh secret set IG_TOKEN --repo "$GITHUB_REPOSITORY"
+          python3 - <<'P'
+          import json, datetime
+          s = json.load(open("stato.json", encoding="utf-8"))
+          s["ultimo_rinnovo"] = datetime.date.today().isoformat()
+          json.dump(s, open("stato.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          P
+      - name: Salva la data
+        run: |
+          git diff --quiet stato.json && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Token rinnovato" stato.json
+          git pull --rebase
+          git push
