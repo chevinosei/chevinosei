@@ -2,7 +2,8 @@
 import json, os, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
-HOST = os.environ.get("IG_HOST", "https://graph.instagram.com")
+HOST = os.environ.get("IG_HOST", "https://graph.facebook.com")
+VERSIONE = "v26.0"
 ATTESA = float(os.environ.get("IG_ATTESA", "20"))
 
 
@@ -43,6 +44,24 @@ def indirizzi(file):
             f"https://raw.githubusercontent.com/{utente}/{repo}/{ramo}/video/{file}"]
 
 
+def controlla_token(v, token):
+    """Mostra scadenza e permessi del token. Non blocca se Meta non risponde."""
+    try:
+        d = chiama("GET", f"{v}/debug_token", token, input_token=token).get("data", {})
+    except SystemExit:
+        print("Scadenza del token: non verificabile.")
+        return
+    fine = d.get("expires_at")
+    if fine == 0:
+        print("Scadenza del token: mai")
+    elif fine:
+        print("Scadenza del token:", datetime.fromtimestamp(fine, timezone.utc).strftime("%d/%m/%Y"))
+    else:
+        print("Scadenza del token: non indicata.")
+    if d.get("scopes") and "instagram_content_publish" not in d["scopes"]:
+        raise SystemExit("Al token manca il permesso instagram_content_publish: va aggiunto nella configurazione.")
+
+
 def norma(t):
     return " ".join((t or "").split())
 
@@ -62,15 +81,19 @@ def main(modo):
     token = os.environ.get("IG_TOKEN", "").strip()
     if not token:
         raise SystemExit("Manca il Secret IG_TOKEN.")
-    v = cfg["api"]
+    v = VERSIONE
 
-    io = chiama("GET", f"{v}/me", token, fields="user_id,username")
-    if io["username"].lower() != cfg["username"].lower():
-        raise SystemExit(f"Il token è di @{io['username']}, non di @{cfg['username']}. Mi fermo.")
+    conti = chiama("GET", f"{v}/me/assigned_instagram_accounts", token, fields="id,username").get("data", [])
+    io = next((c for c in conti if c.get("username", "").lower() == cfg["username"].lower()), None)
+    if not io:
+        nomi = ", ".join("@" + c.get("username", "?") for c in conti) or "nessun account"
+        raise SystemExit(f"Il token dà accesso a: {nomi}. Manca @{cfg['username']}. Mi fermo.")
     print(f"Collegato a @{io['username']}")
+    if modo == "prova":
+        controlla_token(v, token)
 
     # Cosa c'è già online: evita doppioni, anche con i Reel caricati a mano.
-    online = chiama("GET", f"{v}/{io['user_id']}/media", token, fields="id,caption", limit=50).get("data", [])
+    online = chiama("GET", f"{v}/{io['id']}/media", token, fields="id,caption", limit=50).get("data", [])
     prime = {norma(m.get("caption")).split(" Dedica:")[0]: m["id"] for m in online if m.get("caption")}
     for p in post:
         chiave = norma(p["didascalia"]).split(" Dedica:")[0]
@@ -95,7 +118,7 @@ def main(modo):
 
     contenitore = None
     for u in urls:
-        c = chiama("POST", f"{v}/{io['user_id']}/media", token, media_type="REELS", video_url=u,
+        c = chiama("POST", f"{v}/{io['id']}/media", token, media_type="REELS", video_url=u,
                    caption=p["didascalia"], thumb_offset=p["copertina_ms"], share_to_feed="true")["id"]
         s = {}
         for _ in range(30):
@@ -111,7 +134,7 @@ def main(modo):
         raise SystemExit("Pubblicazione non riuscita. Riproverò al prossimo turno.")
 
     # Mai ripetere questa chiamata: se fallisce, il controllo doppioni decide al turno dopo.
-    fatto = chiama("POST", f"{v}/{io['user_id']}/media_publish", token, creation_id=contenitore)
+    fatto = chiama("POST", f"{v}/{io['id']}/media_publish", token, creation_id=contenitore)
     stato["pubblicati"][p["file"]] = {"id": fatto["id"], "quando": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     salva(stato, modo)
     output(restano=len(coda) - 1, soglia=cfg["avvisa_quando_restano"])
