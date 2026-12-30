@@ -35,13 +35,13 @@ def raggiungibile(url):
         return False
 
 
-def indirizzi(file):
-    if os.environ.get("VIDEO_BASE"):
-        return [os.environ["VIDEO_BASE"] + file]
+def indirizzi(file, cartella="video"):
+    if os.environ.get("SITO"):
+        return [f"{os.environ['SITO']}/{cartella}/{file}"]
     utente, repo = os.environ["GITHUB_REPOSITORY"].split("/")
     ramo = os.environ.get("GITHUB_REF_NAME", "main")
-    return [f"https://{utente.lower()}.github.io/{repo}/video/{file}",
-            f"https://raw.githubusercontent.com/{utente}/{repo}/{ramo}/video/{file}"]
+    return [f"https://{utente.lower()}.github.io/{repo}/{cartella}/{file}",
+            f"https://raw.githubusercontent.com/{utente}/{repo}/{ramo}/{cartella}/{file}"]
 
 
 def controlla_token(v, token):
@@ -113,6 +113,15 @@ def main(modo):
         raise SystemExit(f"Il video {p['file']} non è raggiungibile. Il repository è pubblico?")
     print(f"Prossimo: {p['vino']} ({p['file']})\nVideo: {urls[0]}\n\n{p['didascalia']}\n")
     if modo == "prova":
+        # Fa caricare il video a Instagram senza pubblicarlo: il contenitore scade da solo.
+        c = chiama("POST", f"{v}/{io['id']}/media", token, media_type="REELS", video_url=urls[0],
+                   caption=p["didascalia"], thumb_offset=p["copertina_ms"], share_to_feed="true")["id"]
+        e = attendi(v, c, token)
+        if e["status_code"] != "FINISHED":
+            raise SystemExit(f"Instagram non accetta il video: {e}")
+        print("Instagram ha accettato il video.")
+        s = [u for u in indirizzi(storia(p), "storie") if raggiungibile(u)] if cfg.get("storie", True) else []
+        print(f"Storia: {s[0]}" if s else "Storia: nessuna")
         print("Prova riuscita: non ho pubblicato nulla.")
         return
 
@@ -120,12 +129,7 @@ def main(modo):
     for u in urls:
         c = chiama("POST", f"{v}/{io['id']}/media", token, media_type="REELS", video_url=u,
                    caption=p["didascalia"], thumb_offset=p["copertina_ms"], share_to_feed="true")["id"]
-        s = {}
-        for _ in range(30):
-            time.sleep(ATTESA)
-            s = chiama("GET", f"{v}/{c}", token, fields="status_code,status")
-            if s["status_code"] != "IN_PROGRESS":
-                break
+        s = attendi(v, c, token)
         if s["status_code"] == "FINISHED":
             contenitore = c
             break
@@ -139,6 +143,40 @@ def main(modo):
     salva(stato, modo)
     output(restano=len(coda) - 1, soglia=cfg["avvisa_quando_restano"])
     print(f"Pubblicato: {p['vino']}. Restano {len(coda) - 1} Reel.")
+    if cfg.get("storie", True):
+        pubblica_storia(v, io["id"], token, p)
+
+
+def attendi(v, contenitore, token):
+    s = {}
+    for _ in range(30):
+        time.sleep(ATTESA)
+        s = chiama("GET", f"{v}/{contenitore}", token, fields="status_code,status")
+        if s["status_code"] != "IN_PROGRESS":
+            break
+    return s
+
+
+def storia(p):
+    return p["file"].rsplit(".", 1)[0] + ".jpg"
+
+
+def pubblica_storia(v, conto, token, p):
+    """Il Reel è già uscito: se la storia non riesce, avvisa senza bloccare il resto."""
+    urls = [u for u in indirizzi(storia(p), "storie") if raggiungibile(u)]
+    if not urls:
+        print("Nessuna storia per questo Reel.")
+        return
+    try:
+        c = chiama("POST", f"{v}/{conto}/media", token, media_type="STORIES", image_url=urls[0])["id"]
+        s = attendi(v, c, token)
+        if s["status_code"] != "FINISHED":
+            raise SystemExit(f"Storia non accettata: {s}")
+        chiama("POST", f"{v}/{conto}/media_publish", token, creation_id=c)
+        print("Storia pubblicata.")
+    except (SystemExit, urllib.error.URLError, TimeoutError, KeyError) as e:
+        nota = " Serve un profilo Business." if "not an Instagram Business" in str(e) else ""
+        print(f"::warning::Storia non pubblicata.{nota} {e}")
 
 
 def salva(stato, modo):
@@ -148,4 +186,13 @@ def salva(stato, modo):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "prova")
+    try:
+        main(sys.argv[1] if len(sys.argv) > 1 else "prova")
+    except Exception as e:
+        print(f"::error::Imprevisto: {type(e).__name__}: {e}".replace("\n", " "))
+        sys.exit(1)
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            print("::error::" + e.code.replace("%", "%25").replace("\r", " ").replace("\n", " "))
+            sys.exit(1)
+        raise

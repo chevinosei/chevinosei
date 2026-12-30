@@ -1,1 +1,7 @@
-{"pubblicati": {}, "ultimo_rinnovo": null}
+{
+  "pubblicati": {
+    "01-barolo.mp4": {"nota": "pubblicato a mano"},
+    "02-vermentino.mp4": {"nota": "pubblicato a mano"}
+  },
+  "ultimo_rinnovo": null
+}
