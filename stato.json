@@ -1,7 +1,15 @@
 {
   "pubblicati": {
-    "01-barolo.mp4": {"nota": "pubblicato a mano"},
-    "02-vermentino.mp4": {"nota": "pubblicato a mano"}
+    "01-barolo.mp4": {
+      "nota": "pubblicato a mano"
+    },
+    "02-vermentino.mp4": {
+      "nota": "pubblicato a mano"
+    },
+    "03-lambrusco.mp4": {
+      "id": "17975597679213293",
+      "quando": "2026-12-31T18:10:24+00:00"
+    }
   },
   "ultimo_rinnovo": null
 }
